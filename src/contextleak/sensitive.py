@@ -45,7 +45,25 @@ SENSITIVE_BASENAMES = {
 def classify(path: str) -> str | None:
     """Return the reason a context-relative path is sensitive, or None."""
     rel = path.replace(os.sep, "/").lstrip("/")
+    rel = rel.lower()
     base = rel.rsplit("/", 1)[-1]
+    if base in (".env.example", ".env.sample", ".env.template", ".env.dist"):
+        return None
+    if base.endswith(".pub") and (base.startswith(("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")) or ".ssh/" in rel):
+        return None
+    parts = rel.split("/")
+    if ".ssh" in parts[:-1]:
+        if base in ("config", "known_hosts"):
+            return None
+        return "SSH private key"
+    if ".gnupg" in parts[:-1]:
+        return "GnuPG private data"
+    if any(parts[i:i + 2] in ([".docker", "config.json"], [".kube", "config"]) for i in range(len(parts) - 1)):
+        return "configuration may contain credentials"
+    if base in (".netrc", ".git-credentials", ".envrc"):
+        return "configuration may contain credentials"
+    if base.endswith(".kdbx"):
+        return "password database"
     if base in SENSITIVE_BASENAMES:
         for pattern, reason in SENSITIVE_PATTERNS:
             if "/" not in pattern and fnmatch.fnmatchcase(base, pattern):
