@@ -13,7 +13,7 @@ import sys
 from .report import render_json, render_text
 from .scan import scan
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def build_parser() -> argparse.ArgumentParser:
