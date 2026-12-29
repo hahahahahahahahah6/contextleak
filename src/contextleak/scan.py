@@ -1,12 +1,12 @@
 """Orchestration: walk the context, apply .dockerignore, trace COPY/ADD."""
 from __future__ import annotations
 
-import fnmatch
+import re
 import os
 from dataclasses import dataclass, field
 
 from .dockerfile import CopyInstruction, parse_dockerfile
-from .dockerignore import IgnoreMatcher
+from .dockerignore import IgnoreMatcher, _translate
 from .sensitive import classify
 
 
@@ -50,12 +50,18 @@ def _glob_match(pattern: str, rel: str) -> bool:
     while pat.startswith("./"):
         pat = pat[2:]
     pat = pat.lstrip("/")
-    if pat in ("", "."):
-        return True  # "COPY .": the whole context
-    if not any(c in pat for c in "*?["):
-        # Plain path: matches the file itself, or everything under a directory.
-        return rel == pat or rel.startswith(pat.rstrip("/") + "/")
-    return fnmatch.fnmatchcase(rel, pat)
+    if pat == "":
+        return False
+    if pat == ".":
+        return True
+    pat = pat.rstrip("/")
+    try:
+        rx = re.compile(_translate(pat) + r"\Z")
+    except re.error:
+        return False
+    parts = rel.split("/")
+    return any(rx.match("/".join(parts[:i])) for i in range(1, len(parts) + 1))
+
 
 
 def scan(
@@ -71,13 +77,13 @@ def scan(
     with open(dockerfile, "r", encoding="utf-8", errors="replace") as fh:
         parsed = parse_dockerfile(fh.read())
 
+    specific_ignore = dockerfile + ".dockerignore"
     matcher = IgnoreMatcher.from_file(
-        ignore_file or os.path.join(root, ".dockerignore")
+        ignore_file or (specific_ignore if os.path.isfile(specific_ignore) else os.path.join(root, ".dockerignore"))
     )
 
     all_files = _walk_context(root)
     included = [f for f in all_files if not matcher.is_excluded(f)]
-    included_set = set(included)
 
     result = ScanResult(
         context_files=len(all_files),
@@ -89,6 +95,7 @@ def scan(
         if ins.from_stage:
             continue  # copies from a previous stage, not from the build context
         leaked: list[tuple[str, str]] = []
+        excludes = IgnoreMatcher(ins.excludes)
         for src in ins.sources:
             if src.startswith(("http://", "https://", "git@", "github.com")):
                 continue  # ADD of a remote URL: nothing from the local context
@@ -107,8 +114,15 @@ def scan(
                             ),
                         )
                     )
+                else:
+                    result.warnings.append(Warning(
+                        line=ins.line,
+                        message=f"{ins.kind} {src!r} matches no files in the build context — the build would fail",
+                    ))
                 continue
             for f in sorted(hits):
+                if excludes.is_excluded(f):
+                    continue
                 reason = classify(f)
                 if reason:
                     leaked.append((f, reason))
