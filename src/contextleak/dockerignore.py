@@ -13,6 +13,7 @@ Rules (matching Docker's documented behavior):
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 
 
@@ -62,8 +63,8 @@ class IgnoreMatcher:
 
     def __init__(self, lines: list[str]) -> None:
         self._rules: list[tuple[bool, re.Pattern[str]]] = []
-        for raw in lines:
-            line = raw.strip()
+        for index, raw in enumerate(lines):
+            line = raw.lstrip("\ufeff").strip() if index == 0 else raw.strip()
             if not line or line.startswith("#"):
                 continue
             negate = False
@@ -74,8 +75,9 @@ class IgnoreMatcher:
                 line = line[1:].strip()
             if not line:
                 continue
-            # Trailing slashes carry no meaning in dockerignore; strip them.
-            line = line.rstrip("/") or "/"
+            line = posixpath.normpath(line.strip("/"))
+            if line == ".":
+                continue
             try:
                 rx = re.compile(_translate(line) + r"\Z")
             except re.error:
